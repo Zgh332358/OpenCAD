@@ -543,6 +543,7 @@ def cad_render_dxf_preview(dxf_path: str, output_png: str, dpi: int = 200) -> st
     plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
     from ezdxf.addons.drawing import Frontend, RenderContext
+    from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
     from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 
     in_path = Path(dxf_path).resolve()
@@ -556,7 +557,8 @@ def cad_render_dxf_preview(dxf_path: str, output_png: str, dpi: int = 200) -> st
     ax = fig.add_axes([0.04, 0.04, 0.92, 0.92])
     ctx = RenderContext(doc)
     out = MatplotlibBackend(ax)
-    Frontend(ctx, out).draw_layout(msp, finalize=True)
+    cfg = Configuration(background_policy=BackgroundPolicy.WHITE)
+    Frontend(ctx, out, config=cfg).draw_layout(msp, finalize=True)
     ax.set_facecolor("white")
     fig.patch.set_facecolor("white")
     fig.savefig(str(out_path), dpi=dpi, bbox_inches="tight", facecolor="white")
