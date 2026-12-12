@@ -9,8 +9,10 @@ description: 开源 AI CAD 工程制图与建模全能技能：覆盖 2D 工程�
 1. **禁止手拼裸 DXF 文本**：必须调用 `open_cad_studio` MCP 工具（`cad_generate_2d_panel`、`cad_run_ezdxf_script`、`cad_clean_dxf`、`cad_inspect_dxf`、`cad_bom_stats`、`cad_render_dxf_preview`）完成 2D 任务。
 2. **2D 生产红线**：
    - 强制 DXF `R2010 (AC1024)` 以上（UTF-8 无乱码），直径符号统一写 `%%c`，必须写入 `$INSUNITS = 4`（mm）与 `$MEASUREMENT = 1`；
+   - 中文字体强制使用 TrueType（`msyh.ttc` / `simhei.ttf`），严禁使用 `gbcbig.shx` / `isocp.shx` 防止 ShareCAD 字体漂移骑线；
    - 严格分离图层：`CUT`（红，严禁混入任何文字/标注）、`VISIBLE`（粗实线）、`HIDDEN`（青色 DASHED）、`CENTER`（红色 CENTER）、`DIM`（绿，优先原生 `DIMENSION` + `dimlfac=1.0`）、`TEXT/TITLE`（说明与标题栏）；
    - 文字垂直居中必须使用 `ezdxf` 的 `set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER)`（即 `valign=2` 且自带 `align_point`），严禁误用 `valign=1` 导致标题栏文字骑线压框；
+   - `R`/`Ø` 引线必须满足 GB/T 4458.4：**斜段延长线指向圆心 + 外侧带水平折线平台（Landing）+ 不穿越其他尺寸延伸线**；
    - 外轮廓与切割方孔优先使用闭合 `LWPOLYLINE`。
 3. **3D 参数化红线**：
    - 必须通过 `cad_run_build123d_script` 调用真实几何内核导出 `.step` / `.stl`，顶部集中声明参数变量，严禁编造体积或尺寸。

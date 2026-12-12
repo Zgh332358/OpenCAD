@@ -281,6 +281,16 @@ def cad_inspect_dxf(dxf_path: str, min_clearance_mm: float = 2.0) -> str:
             f"假标注警告：DIM 图层存在 {dim_line_count} 条散线 LINE，但原生 DIMENSION 实体为 0（后期在 AutoCAD 中改尺寸无法关联更新，且极易压线）。"
         )
 
+    shx_styles = [
+        f"{st.dxf.name}({st.dxf.font}/{st.dxf.bigfont})"
+        for st in doc.styles
+        if ".shx" in str(st.dxf.get("font", "")).lower() or ".shx" in str(st.dxf.get("bigfont", "")).lower()
+    ]
+    if shx_styles:
+        warnings.append(
+            f"字体兼容警告：检测到 .shx 形字体样式 {shx_styles}，在 ShareCAD 等网页看图器中易出现中文方框或基线漂移骑线，建议改用 TrueType 字体（msyh.ttc / simhei.ttf）。"
+        )
+
     # 孔位间干涉与最小壁厚检查
     min_hole_wall = None
     for i in range(len(cut_circles)):
