@@ -10,13 +10,15 @@ description: 2D 工程制图（DXF R2010 UTF-8）、激光切割面板、机械�
 2. **生成规范 DXF**：
    - 标准面板/钣金件：优先调用 `cad_generate_2d_panel`（内置防乱码、闭合 `LWPOLYLINE`、原生 `DIMENSION` 标注与孔位干涉预检）。
    - 自定义 2D 图纸或三视图：调用 `cad_run_ezdxf_script`，严格使用 `ezdxf.new("R2010")` 并设置 `$INSUNITS = 4`（mm）。
-3. **自动质检（必做）**：调用 `cad_inspect_dxf` 核对：
-   - DXF 版本是否为 `AC1024`（R2010）及以上；
-   - `CUT` / `VISIBLE` 图层是否混入 `TEXT`、`MTEXT` 或 `DIMENSION` 实体；
-   - 实体数量、图层清单与外包边界框是否符合预期。
-4. **视觉自检（必做）**：调用 `cad_render_dxf_preview` 生成高清 PNG，用 `read_file` 目视检查文字压线、标注避让与三视图“长对正、高平齐、宽相等”。
+3. **自动质检（必做）**：调用 `cad_inspect_dxf` 核对并确保 `passed == True`：
+   - DXF 版本 ≥ `AC1024`（R2010），且已写入 `$INSUNITS = 4`、`$MEASUREMENT = 1`；
+   - `CUT` / `VISIBLE` 图层零文字/标注混入，无孔位干涉；
+   - 所有 `TEXT` 无漏写 `align_point` 违规，标注使用原生 `DIMENSION`（避免散线假标注）。
+4. **真图视觉自检（必做 — 严禁手画 SVG 伪预览）**：
+   - **严禁单独编写 SVG / HTML / matplotlib 绘图脚本充当预览图**；必须调用 `cad_render_dxf_preview(dxf_path)` 直接解析并渲染真实 `.dxf` 文件为 PNG，再目视核对标题栏不骑线、文字不压线、三视图严格“长对正、高平齐、宽相等”。
 
 ## 2. 工业制图防坑清单
 - **杜绝乱码**：严禁使用 `R2000 (AC1015)` 写入中文；直径符号统一用 `%%c` 替代 `Ø`。
+- **杜绝标题栏文字飘移骑线**：DXF 中 `valign=1` 是底对齐、`valign=2` 才是垂直居中！在 `ezdxf` 中统一使用 `set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER)`。
 - **三视图投影（GB/T 第一角画法）**：主视图在左上，俯视图在主视图正下方（后侧朝上），左视图在主视图正右侧（后侧朝左）。
-- **尺寸标注规范**：小尺寸在内、大尺寸在外，禁止标注文字压在实体边线或延伸线上。
+- **尺寸标注规范**：使用原生 `add_linear_dim(..., override={"dimlfac": 1.0}).render()`，小尺寸在内、大尺寸在外，禁止标注文字压在实体边线或延伸线上。

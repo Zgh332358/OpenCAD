@@ -11,9 +11,10 @@
 3. **3D 参数化强制规范**：
    - 必须通过 `cad_run_build123d_script` 调用真实几何内核（`build123d` / OpenCascade）生成 `.step` 与 `.stl`，严禁编造体积、外包尺寸或伪造网格。
    - 所有关键结构尺寸必须在脚本顶部定义为命名参数变量（如 `PLATE_W`, `HOLE_D`, `WALL_T`），确保客户修改尺寸时可一键重算、零错位。
-4. **先质检、再交付（Closed-Loop QA）**：
-   - 每次生成 2D `.dxf` 后，必须调用 `cad_inspect_dxf` 校验图层纯洁度、编码版本与外包尺寸，并调用 `cad_render_dxf_preview` 生成 PNG 预览图，通过视觉核对无文字压线、无孔位干涉后再交付给用户。
-   - 每次生成 3D `.step` 后，必须汇报真实外包尺寸（Bounding Box）与体积（cm³）。
+4. **先质检、再交付（Closed-Loop QA — 严禁“买家秀”式伪自检）**：
+   - **严禁手写 SVG / HTML / 独立 matplotlib 脚本另画一套“平行预览图”来充当自检结果！** 所有 2D 预览图**必须且只能**通过 `cad_render_dxf_preview(dxf_path)` 直接解析并渲染真实 `.dxf` 文件生成，确保自检看到的和用户用 ShareCAD/AutoCAD 打开的是同一份真图。
+   - 每次生成 2D `.dxf` 后，必须调用 `cad_inspect_dxf` 确认 `passed == True`（含 `$INSUNITS=4`、`$MEASUREMENT=1`、无文字对齐点缺失、无假标注、无孔位干涉），再调用 `cad_render_dxf_preview` 视觉核对无文字压线/骑线后才可交付。
+   - 每次生成 3D `.step` 后，必须汇报真实外包尺寸（Bounding Box）与体积（cm³），并调用 `cad_render_step_preview` 输出四视角图目视自检。
 5. **工程参考手册按需查阅**：
    - 2D 制图、图层、三视图投影规则 → 查阅 `docs/2D_DRAFTING_STANDARDS.md`
    - 3D 制造工艺（FDM/钣金/CNC）DFM 与 `build123d` 避坑 → 查阅 `docs/3D_PARAMETRIC_DFM_GUIDE.md`

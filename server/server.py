@@ -207,7 +207,9 @@ def cad_run_ezdxf_script(script: str, output_dxf: str) -> str:
 @mcp.tool()
 def cad_inspect_dxf(dxf_path: str, min_clearance_mm: float = 2.0) -> str:
     """
-    2D DXF 工业质检工具：检查编码版本、CUT 图层纯洁度、多段线闭合状态、孔位干涉与最小孔边距、外包尺寸。
+    2D DXF 工业质检工具：
+    检查编码版本、$INSUNITS/$MEASUREMENT 单位声明、CUT 图层纯洁度、TEXT 对齐点完整性、
+    原生 DIMENSION 标注使用情况、多段线闭合状态、孔位干涉与最小孔边距、外包尺寸。
     """
     import ezdxf
     from ezdxf import bbox
@@ -223,11 +225,21 @@ def cad_inspect_dxf(dxf_path: str, min_clearance_mm: float = 2.0) -> str:
     layer_counts: dict[str, int] = {}
     cut_text_violations: list[str] = []
     open_cut_polylines = 0
+    bad_text_alignments: list[str] = []
+    dim_line_count = 0
+    native_dim_count = 0
     cut_circles: list[tuple[float, float, float]] = []
     cut_entities = []
 
     if doc.dxfversion < "AC1021":
         warnings.append(f"DXF 版本为 {doc.dxfversion}（低于 R2007/AC1021），写入中文或特殊符号极易乱码。")
+
+    insunits = doc.header.get("$INSUNITS", None)
+    measurement = doc.header.get("$MEASUREMENT", None)
+    if insunits != 4:
+        warnings.append(f"缺失或错误的单位声明：$INSUNITS={insunits}（工业毫米图纸必须设为 4，否则导入 CAD 易发生 25.4 倍缩放错误）。")
+    if measurement != 1:
+        warnings.append(f"缺失或错误的公制声明：$MEASUREMENT={measurement}（公制图纸应设为 1）。")
 
     for e in msp:
         layer = e.dxf.layer
@@ -236,6 +248,18 @@ def cad_inspect_dxf(dxf_path: str, min_clearance_mm: float = 2.0) -> str:
 
         if layer.upper() in ("CUT", "VISIBLE") and etype in ("TEXT", "MTEXT", "DIMENSION", "LEADER"):
             cut_text_violations.append(f"{etype} on layer {layer}")
+
+        if etype == "DIMENSION":
+            native_dim_count += 1
+        elif etype == "LINE" and layer.upper() == "DIM":
+            dim_line_count += 1
+
+        if etype == "TEXT":
+            ha = int(e.dxf.get("halign", 0) or 0)
+            va = int(e.dxf.get("valign", 0) or 0)
+            ap = e.dxf.get("align_point", None)
+            if (ha != 0 or va != 0) and ap is None:
+                bad_text_alignments.append(f"'{e.dxf.text}' on {layer} (halign={ha}, valign={va}, align_point=None)")
 
         if layer.upper() == "CUT":
             cut_entities.append(e)
@@ -248,6 +272,14 @@ def cad_inspect_dxf(dxf_path: str, min_clearance_mm: float = 2.0) -> str:
         warnings.append(f"致命红线违规：切割层混入了 {len(cut_text_violations)} 个文字/标注实体：{cut_text_violations[:5]}")
     if open_cut_polylines > 0:
         warnings.append(f"发现 {open_cut_polylines} 条未闭合的 CUT 多段线，可能导致激光切割排版报错。")
+    if bad_text_alignments:
+        warnings.append(
+            f"文字对齐规范违规：发现 {len(bad_text_alignments)} 个 TEXT 设置了 halign/valign 但缺失 align_point（组码 11/21），不同 CAD 打开会导致文字飘移：{bad_text_alignments[:5]}"
+        )
+    if dim_line_count >= 6 and native_dim_count == 0:
+        warnings.append(
+            f"假标注警告：DIM 图层存在 {dim_line_count} 条散线 LINE，但原生 DIMENSION 实体为 0（后期在 AutoCAD 中改尺寸无法关联更新，且极易压线）。"
+        )
 
     # 孔位间干涉与最小壁厚检查
     min_hole_wall = None
@@ -349,8 +381,13 @@ def cad_clean_dxf(input_dxf: str, output_dxf: str) -> str:
             doc.layers.add(lname, color=lcolor)
 
     msp = doc.modelspace()
+    # 强制补齐公制毫米单位声明
+    doc.header["$INSUNITS"] = 4
+    doc.header["$MEASUREMENT"] = 1
+
     migrated_text = 0
     migrated_dim = 0
+    fixed_text_align = 0
     removed_zero_lines = 0
     removed_dup_lines = 0
     seen_lines: set[tuple[str, tuple[float, float], tuple[float, float]]] = set()
@@ -366,6 +403,13 @@ def cad_clean_dxf(input_dxf: str, output_dxf: str) -> str:
             elif etype in ("DIMENSION", "LEADER"):
                 e.dxf.layer = "DIM"
                 migrated_dim += 1
+
+        if etype == "TEXT":
+            ha = int(e.dxf.get("halign", 0) or 0)
+            va = int(e.dxf.get("valign", 0) or 0)
+            if (ha != 0 or va != 0) and e.dxf.get("align_point", None) is None:
+                e.dxf.align_point = e.dxf.insert
+                fixed_text_align += 1
 
         if etype == "LINE":
             p1 = (round(float(e.dxf.start.x), 4), round(float(e.dxf.start.y), 4))
@@ -396,6 +440,7 @@ def cad_clean_dxf(input_dxf: str, output_dxf: str) -> str:
             "cleanup_stats": {
                 "migrated_text_to_TEXT": migrated_text,
                 "migrated_dim_to_DIM": migrated_dim,
+                "fixed_missing_text_align_point": fixed_text_align,
                 "removed_zero_length_lines": removed_zero_lines,
                 "removed_duplicate_lines": removed_dup_lines,
             },

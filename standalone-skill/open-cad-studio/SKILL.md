@@ -1,0 +1,26 @@
+---
+name: open-cad-studio
+description: 开源 AI CAD 工程制图与建模全能技能：覆盖 2D 工程制图/三视图（DXF R2010 UTF-8）、存量旧图洗图与激光切割算量、以及 3D 参数化建模（Build123d 导出 STEP/STL 与四视角自检）。当用户需要画 2D/3D CAD、修改图纸尺寸、洗图质检或工程算量时使用。
+---
+
+# OpenCAD Studio 综合工程工作流
+
+## 一、全局工程红线（必须无条件遵守）
+1. **禁止手拼裸 DXF 文本**：必须调用 `open_cad_studio` MCP 工具（`cad_generate_2d_panel`、`cad_run_ezdxf_script`、`cad_clean_dxf`、`cad_inspect_dxf`、`cad_bom_stats`、`cad_render_dxf_preview`）完成 2D 任务。
+2. **2D 生产红线**：
+   - 强制 DXF `R2010 (AC1024)` 以上（UTF-8 无乱码），直径符号统一写 `%%c`，必须写入 `$INSUNITS = 4`（mm）与 `$MEASUREMENT = 1`；
+   - 严格分离图层：`CUT`（红，严禁混入任何文字/标注）、`VISIBLE`（粗实线）、`HIDDEN`（青色 DASHED）、`CENTER`（红色 CENTER）、`DIM`（绿，优先原生 `DIMENSION` + `dimlfac=1.0`）、`TEXT/TITLE`（说明与标题栏）；
+   - 文字垂直居中必须使用 `ezdxf` 的 `set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER)`（即 `valign=2` 且自带 `align_point`），严禁误用 `valign=1` 导致标题栏文字骑线压框；
+   - 外轮廓与切割方孔优先使用闭合 `LWPOLYLINE`。
+3. **3D 参数化红线**：
+   - 必须通过 `cad_run_build123d_script` 调用真实几何内核导出 `.step` / `.stl`，顶部集中声明参数变量，严禁编造体积或尺寸。
+4. **闭环质检（严禁手画 SVG 平行预览图）**：
+   - **绝对禁止另写 SVG / HTML / matplotlib 脚本画平行预览图充当验收！** 所有 2D 预览图必须且只能由 `cad_render_dxf_preview(dxf_path)` 直接解析真实 `.dxf` 文件生成；
+   - 2D 生成/洗图后：必须调用 `cad_inspect_dxf`（确认 `passed: true`、无单位缺失/对齐点缺失/假标注/孔位干涉）+ `cad_render_dxf_preview` 目视检查无压线骑线；
+   - 3D 生成后：必须核对 `is_valid == True`、`bounding_box_mm`、`volume_cm3`，并调用 `cad_render_step_preview` 输出四宫格工程视图目视自检。
+
+## 二、三大场景作业 SOP
+- **场景 1：2D 新图与三视图**：先查阅本目录 `docs/2D_DRAFTING_STANDARDS.md` 与 `docs/COTS_FASTENERS_REFERENCE.md` → 参数化生成 DXF → `cad_inspect_dxf` → `cad_render_dxf_preview` 视觉核对。
+- **场景 2：旧图洗图与报价算量**：先 `cad_inspect_dxf` 体检 → `cad_clean_dxf` 生成 `*_cleaned.dxf`（绝不覆盖原图）→ `cad_bom_stats` 输出孔位 BOM 与激光切割总长。
+- **场景 3：3D 参数化建模**：先查阅 `docs/3D_PARAMETRIC_DFM_GUIDE.md` 与 `docs/COTS_FASTENERS_REFERENCE.md` → `cad_run_build123d_script` 导出 `.step`/`.stl` → `cad_render_step_preview` 四视角自检。
+- **改尺寸/变更需求**：严格按 `docs/QA_AND_DIFF_CHECKLIST.md` 输出“已变更项 vs 确认未受影响项”的 Diff 报告。
