@@ -1,0 +1,13 @@
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Local machine-specific generated files & smoke test outputs
+stepcode_mcp_snippet.json
+smoke_outputs/
+*.log
+.DS_Store
+Thumbs.db

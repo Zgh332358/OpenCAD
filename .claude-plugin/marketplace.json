@@ -1,0 +1,14 @@
+{
+  "name": "open-cad-marketplace",
+  "owner": {
+    "name": "Zgh332358"
+  },
+  "plugins": [
+    {
+      "name": "open-cad-studio",
+      "source": "./",
+      "description": "开源 AI CAD 插件：基于 Python (ezdxf + build123d) 的 2D DXF 制图/洗图/算量质检与 3D 参数化 STEP/STL 建模与四视角渲染 MCP 工具集。",
+      "version": "0.1.0"
+    }
+  ]
+}

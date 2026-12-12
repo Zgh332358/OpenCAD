@@ -1,0 +1,11 @@
+{
+  "name": "open-cad-studio",
+  "version": "0.1.0",
+  "description": "开源 AI CAD 插件：基于 Python (ezdxf + build123d) 的 2D DXF 制图/质检与 3D 参数化 STEP/STL 建模 MCP 工具集。",
+  "skills": [
+    "./skills/cad-2d-dxf",
+    "./skills/cad-3d-parametric",
+    "./skills/cad-dxf-cleanup"
+  ],
+  "mcpServers": "./.mcp.json"
+}
