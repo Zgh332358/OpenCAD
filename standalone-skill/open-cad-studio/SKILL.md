@@ -21,8 +21,8 @@ description: 开源 AI CAD 工程制图与建模全能技能：覆盖 2D 工程�
    - 2D 生成/洗图后：必须调用 `cad_inspect_dxf`（确认 `passed: true`、无单位缺失/对齐点缺失/假标注/孔位干涉）+ `cad_render_dxf_preview` 目视检查无压线骑线；
    - 3D 生成后：必须核对 `is_valid == True`、`bounding_box_mm`、`volume_cm3`，并调用 `cad_render_step_preview` 输出四宫格工程视图目视自检。
 
-## 二、三大场景作业 SOP
-- **场景 1：2D 新图与三视图**：先查阅本目录 `docs/2D_DRAFTING_STANDARDS.md` 与 `docs/COTS_FASTENERS_REFERENCE.md` → 参数化生成 DXF → `cad_inspect_dxf` → `cad_render_dxf_preview` 视觉核对。
-- **场景 2：旧图洗图与报价算量**：先 `cad_inspect_dxf` 体检 → `cad_clean_dxf` 生成 `*_cleaned.dxf`（绝不覆盖原图）→ `cad_bom_stats` 输出孔位 BOM 与激光切割总长。
-- **场景 3：3D 参数化建模**：先查阅 `docs/3D_PARAMETRIC_DFM_GUIDE.md` 与 `docs/COTS_FASTENERS_REFERENCE.md` → `cad_run_build123d_script` 导出 `.step`/`.stl` → `cad_render_step_preview` 四视角自检。
-- **改尺寸/变更需求**：严格按 `docs/QA_AND_DIFF_CHECKLIST.md` 输出“已变更项 vs 确认未受影响项”的 Diff 报告。
+## 二、四大核心场景作业 SOP（OpenCAD V2.0 全部 13 个工具）
+- **场景 1：复杂三视图（强烈推荐 3D→2D 降维管线）**：先用 `cad_run_build123d_script` 建好 3D `.step` → 直接调用 **`cad_project_step_to_3view_dxf`** 由 OpenCascade HLR 内核自动生成 100% 精准的国标第一角三视图（含全部可见实线与隐藏虚线 + A3 图框）→ 必要时用 `cad_run_ezdxf_script` 补充引线标注。
+- **场景 2：2D 新图与钣金切割**：优先使用 `cad_generate_2d_panel` 或在 `cad_run_ezdxf_script` 中直接调用内置国标积木函数（`init_gb_doc`、`add_gb_a3_frame`、`add_gb_leader`、`add_gb_dim_h/v`、`add_rounded_rect`、`add_slot`、`add_center_cross`）→ `cad_inspect_dxf` → `cad_render_dxf_preview`（或 `cad_export_html_viewer` 输出离线交互视口）。
+- **场景 3：旧图洗图、DWG 互转与报价算量**：若客户来图是 `.dwg` 先调 `cad_convert_dwg` 转 `.dxf` → `cad_inspect_dxf` 体检 → `cad_clean_dxf` 生成 `*_cleaned.dxf`（绝不覆盖原图）→ `cad_bom_stats` 输出孔位 BOM 与激光切割总长。
+- **场景 4：改尺寸/变更需求（强制 Diff 护栏）**：改完后必须调用 **`cad_diff_dxf(before_dxf, after_dxf)`** 核对尺寸与孔位变更，并按 `docs/QA_AND_DIFF_CHECKLIST.md` 输出“已变更项 vs 确认未受影响项”报告。

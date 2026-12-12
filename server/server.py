@@ -187,14 +187,31 @@ def cad_generate_2d_panel(
 def cad_run_ezdxf_script(script: str, output_dxf: str) -> str:
     """
     执行自定义 Python ezdxf 脚本生成或批处理 2D DXF 图纸。
-    脚本中可直接使用变量 `OUTPUT_DXF` 和 `ezdxf` 模块；如脚本未自行保存但定义了 `doc`，工具会自动保存至 `OUTPUT_DXF`。
+    已自动注入 `cad_helpers` 国标绘图基元函数（init_gb_doc, add_gb_a3_frame, add_gb_leader,
+    add_gb_dim_h, add_gb_dim_v, add_rounded_rect, add_slot, add_center_cross）与 `TextEntityAlignment`。
     """
     import ezdxf
+    from ezdxf.enums import TextEntityAlignment
+    import cad_helpers
 
     out_path = Path(output_dxf).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    ns: dict[str, Any] = {"ezdxf": ezdxf, "math": math, "OUTPUT_DXF": str(out_path)}
+    ns: dict[str, Any] = {
+        "ezdxf": ezdxf,
+        "math": math,
+        "OUTPUT_DXF": str(out_path),
+        "TextEntityAlignment": TextEntityAlignment,
+        "cad_helpers": cad_helpers,
+        "init_gb_doc": cad_helpers.init_gb_doc,
+        "add_gb_a3_frame": cad_helpers.add_gb_a3_frame,
+        "add_gb_leader": cad_helpers.add_gb_leader,
+        "add_gb_dim_h": cad_helpers.add_gb_dim_h,
+        "add_gb_dim_v": cad_helpers.add_gb_dim_v,
+        "add_rounded_rect": cad_helpers.add_rounded_rect,
+        "add_slot": cad_helpers.add_slot,
+        "add_center_cross": cad_helpers.add_center_cross,
+    }
     try:
         exec(compile(script, "<ezdxf_script>", "exec"), ns, ns)
         if not out_path.exists() and "doc" in ns:
@@ -711,6 +728,418 @@ def cad_render_step_preview(step_or_stl_path: str, output_png: str, dpi: int = 1
         ensure_ascii=False,
         indent=2,
     )
+
+
+@mcp.tool()
+def cad_project_step_to_3view_dxf(
+    step_path: str,
+    output_dxf: str,
+    title: str = "3D自动投影三视图",
+    material: str = "45号钢",
+    drawing_no: str = "OC-3V-001",
+) -> str:
+    """
+    【降维打击工具】读取 3D .step 文件，调用 OpenCascade HLR 消隐内核自动投影生成
+    严格符合 GB/T 第一角画法（主/俯/左三视图、长对正/高平齐/宽相等）的 A3 标准 2D DXF 图纸。
+    自动分离 VISIBLE（可见粗实线）与 HIDDEN（不可见虚线），并标注总长/总宽/总高。
+    """
+    import build123d as b3d
+    from ezdxf.enums import TextEntityAlignment
+    import cad_helpers
+
+    in_path = Path(step_path).resolve()
+    out_path = Path(output_dxf).resolve()
+    if not in_path.exists():
+        return json.dumps({"ok": False, "error": f"File not found: {in_path}"}, ensure_ascii=False)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    shape = b3d.import_step(str(in_path))
+    bb = shape.bounding_box()
+    size_x, size_y, size_z = float(bb.size.X), float(bb.size.Y), float(bb.size.Z)
+    cx = (bb.min.X + bb.max.X) / 2.0
+    cy = (bb.min.Y + bb.max.Y) / 2.0
+    cz = (bb.min.Z + bb.max.Z) / 2.0
+    dist = max(size_x, size_y, size_z, 10.0) * 5.0
+
+    # 自动选择标准机械制图比例以适配 A3 内框 (可用区约 320 x 210)
+    need_w = size_x + size_y + 70.0
+    need_h = size_z + size_y + 65.0
+    scale = 1.0
+    scale_label = "1:1"
+    for s_val, s_str in [(1.0, "1:1"), (0.5, "1:2"), (0.2, "1:5"), (0.1, "1:10")]:
+        if need_w * s_val <= 330.0 and need_h * s_val <= 220.0:
+            scale = s_val
+            scale_label = s_str
+            break
+
+    def _project(origin, up):
+        vis, hid = shape.project_to_viewport(origin, up, look_at=(cx, cy, cz))
+        return list(vis), list(hid)
+
+    # 第一角画法三方向投影：
+    # Front: -Y 看向 +Y, up=+Z -> 2D (u=X, v=Z)
+    # Top:   +Z 看向 -Z, up=+Y -> 2D (u=X, v=Y, 后侧+Y朝上)
+    # Left:  -X 看向 +X, up=+Z -> 2D (u=-Y, v=Z, 后侧+Y朝左)
+    front_vis, front_hid = _project((cx, cy - dist, cz), (0, 0, 1))
+    top_vis, top_hid = _project((cx, cy, cz + dist), (0, 1, 0))
+    left_vis, left_hid = _project((cx - dist, cy, cz), (0, 0, 1))
+
+    # 计算三视图在 A3 图框中的严格对齐基准中心（长对正、高平齐、宽相等）
+    gap_xy = 42.0
+    front_w, front_h = size_x * scale, size_z * scale
+    top_h = size_y * scale
+    left_w = size_y * scale
+
+    u_front_c = 62.0 + front_w / 2.0
+    v_top_c = 42.0 + top_h / 2.0
+    v_front_c = v_top_c + top_h / 2.0 + gap_xy + front_h / 2.0
+    u_left_c = u_front_c + front_w / 2.0 + gap_xy + left_w / 2.0
+
+    doc = cad_helpers.init_gb_doc("R2010")
+    msp = doc.modelspace()
+    cad_helpers.add_gb_a3_frame(doc, title=title, material=material, scale=scale_label, drawing_no=drawing_no)
+
+    def _emit_edges(edges, ox: float, oy: float, layer: str) -> int:
+        count = 0
+        for edge in edges:
+            gtype = str(getattr(edge, "geom_type", ""))
+            if "LINE" in gtype:
+                p0 = edge.position_at(0.0)
+                p1 = edge.position_at(1.0)
+                msp.add_line(
+                    (ox + float(p0.X) * scale, oy + float(p0.Y) * scale),
+                    (ox + float(p1.X) * scale, oy + float(p1.Y) * scale),
+                    dxfattribs={"layer": layer},
+                )
+                count += 1
+            else:
+                n_pts = 36
+                pts = []
+                for k in range(n_pts + 1):
+                    pt = edge.position_at(k / n_pts)
+                    pts.append((ox + float(pt.X) * scale, oy + float(pt.Y) * scale))
+                if len(pts) >= 2:
+                    msp.add_lwpolyline(pts, dxfattribs={"layer": layer})
+                    count += 1
+        return count
+
+    stats = {
+        "front_vis": _emit_edges(front_vis, u_front_c, v_front_c, "VISIBLE"),
+        "front_hid": _emit_edges(front_hid, u_front_c, v_front_c, "HIDDEN"),
+        "top_vis": _emit_edges(top_vis, u_front_c, v_top_c, "VISIBLE"),
+        "top_hid": _emit_edges(top_hid, u_front_c, v_top_c, "HIDDEN"),
+        "left_vis": _emit_edges(left_vis, u_left_c, v_front_c, "VISIBLE"),
+        "left_hid": _emit_edges(left_hid, u_left_c, v_front_c, "HIDDEN"),
+    }
+
+    # 视图标题
+    for label, vx, vy in [
+        ("主视图 (FRONT)", u_front_c, v_front_c + front_h / 2.0 + 10.0),
+        ("俯视图 (TOP)", u_front_c, v_top_c - top_h / 2.0 - 14.0),
+        ("左视图 (LEFT)", u_left_c, v_front_c + front_h / 2.0 + 10.0),
+    ]:
+        t = msp.add_text(label, height=3.8, dxfattribs={"layer": "TITLE", "style": "CN_STYLE"})
+        t.set_placement((vx, vy), align=TextEntityAlignment.MIDDLE_CENTER)
+
+    # 总长 / 总高 / 总宽原生标注（注意按比例反算真实毫米显示值）
+    dim_override = {
+        "dimlfac": round(1.0 / scale, 6),
+        "dimtxt": 3.2,
+        "dimasz": 2.4,
+        "dimclrd": 3,
+        "dimclre": 3,
+        "dimclrt": 3,
+        "dimdec": 1,
+    }
+    fx1, fx2 = u_front_c - front_w / 2.0, u_front_c + front_w / 2.0
+    fy1, fy2 = v_front_c - front_h / 2.0, v_front_c + front_h / 2.0
+    lx1, lx2 = u_left_c - left_w / 2.0, u_left_c + left_w / 2.0
+
+    d1 = msp.add_linear_dim(base=(u_front_c, fy1 - 12.0), p1=(fx1, fy1), p2=(fx2, fy1), dimstyle="EZDXF", override=dim_override, dxfattribs={"layer": "DIM"})
+    d1.render()
+    d2 = msp.add_linear_dim(base=(fx1 - 12.0, v_front_c), p1=(fx1, fy1), p2=(fx1, fy2), angle=90, dimstyle="EZDXF", override=dim_override, dxfattribs={"layer": "DIM"})
+    d2.render()
+    d3 = msp.add_linear_dim(base=(u_left_c, fy1 - 12.0), p1=(lx1, fy1), p2=(lx2, fy1), dimstyle="EZDXF", override=dim_override, dxfattribs={"layer": "DIM"})
+    d3.render()
+
+    doc.saveas(str(out_path))
+    return json.dumps(
+        {
+            "ok": True,
+            "input_step": str(in_path),
+            "output_dxf": str(out_path),
+            "scale": scale_label,
+            "part_size_mm": [round(size_x, 2), round(size_y, 2), round(size_z, 2)],
+            "projected_edges": stats,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+@mcp.tool()
+def cad_diff_dxf(before_dxf: str, after_dxf: str, tol_mm: float = 0.05) -> str:
+    """
+    【改图护栏工具】比对改图前后的两份 DXF，输出外包尺寸变化、图层实体数增减，
+    以及圆孔的新增/删除/移动/未变动明细，防止改尺寸时误伤无关特征。
+    """
+    import ezdxf
+    from ezdxf import bbox
+
+    p1, p2 = Path(before_dxf).resolve(), Path(after_dxf).resolve()
+    if not p1.exists() or not p2.exists():
+        return json.dumps({"ok": False, "error": "before_dxf 或 after_dxf 文件不存在"}, ensure_ascii=False)
+
+    def _summarize(path: Path):
+        doc = ezdxf.readfile(str(path))
+        msp = doc.modelspace()
+        layers: dict[str, int] = {}
+        circles = []
+        for e in msp:
+            l = e.dxf.layer
+            layers[l] = layers.get(l, 0) + 1
+            if e.dxftype() == "CIRCLE":
+                circles.append((l, round(float(e.dxf.center.x), 3), round(float(e.dxf.center.y), 3), round(float(e.dxf.radius), 3)))
+        ext = bbox.extents(msp)
+        size = [round(ext.size.x, 3), round(ext.size.y, 3)] if ext.has_data else None
+        return layers, circles, size
+
+    l1, c1, s1 = _summarize(p1)
+    l2, c2, s2 = _summarize(p2)
+
+    all_layers = sorted(set(l1.keys()) | set(l2.keys()))
+    layer_diff = {l: {"before": l1.get(l, 0), "after": l2.get(l, 0), "delta": l2.get(l, 0) - l1.get(l, 0)} for l in all_layers}
+
+    matched_after = set()
+    unchanged_holes = []
+    removed_holes = []
+    for h1 in c1:
+        found = False
+        for idx, h2 in enumerate(c2):
+            if idx in matched_after:
+                continue
+            if h1[0] == h2[0] and abs(h1[1] - h2[1]) <= tol_mm and abs(h1[2] - h2[2]) <= tol_mm and abs(h1[3] - h2[3]) <= tol_mm:
+                matched_after.add(idx)
+                unchanged_holes.append({"layer": h1[0], "center": [h1[1], h1[2]], "r": h1[3]})
+                found = True
+                break
+        if not found:
+            removed_holes.append({"layer": h1[0], "center": [h1[1], h1[2]], "r": h1[3]})
+
+    added_holes = [
+        {"layer": h2[0], "center": [h2[1], h2[2]], "r": h2[3]}
+        for idx, h2 in enumerate(c2)
+        if idx not in matched_after
+    ]
+
+    return json.dumps(
+        {
+            "ok": True,
+            "size_mm": {"before": s1, "after": s2},
+            "layer_diff": layer_diff,
+            "circles_diff": {
+                "unchanged_count": len(unchanged_holes),
+                "removed_or_moved_from": removed_holes,
+                "added_or_moved_to": added_holes,
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+@mcp.tool()
+def cad_export_html_viewer(dxf_path: str, output_html: str) -> str:
+    """
+    【离线交互视口】将任意 .dxf 打包为单文件离线 HTML 交互看图器（零外网 CDN 依赖）。
+    浏览器双击打开即可支持：鼠标滚轮缩放、拖拽平移、一键开关图层、实时显示毫米坐标 (X, Y)。
+    """
+    import ezdxf
+    from ezdxf import bbox
+
+    src = Path(dxf_path).resolve()
+    dst = Path(output_html).resolve()
+    if not src.exists():
+        return json.dumps({"ok": False, "error": f"File not found: {src}"}, ensure_ascii=False)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    doc = ezdxf.readfile(str(src))
+    msp = doc.modelspace()
+
+    aci_colors = {
+        1: "#E11D48", 2: "#CA8A04", 3: "#16A34A", 4: "#0284C7",
+        5: "#2563EB", 6: "#9333EA", 7: "#111827", 8: "#64748B",
+    }
+    layer_colors = {}
+    for l in doc.layers:
+        layer_colors[l.dxf.name] = aci_colors.get(abs(int(l.dxf.color)), "#111827")
+
+    items = []
+    for e in msp:
+        etype = e.dxftype()
+        layer = e.dxf.layer
+        color = aci_colors.get(int(e.dxf.get("color", 256)), layer_colors.get(layer, "#111827"))
+        dashed = layer.upper() in ("HIDDEN", "CENTER")
+        if etype == "LINE":
+            items.append({"t": "L", "l": layer, "c": color, "d": dashed, "x1": round(e.dxf.start.x, 3), "y1": round(e.dxf.start.y, 3), "x2": round(e.dxf.end.x, 3), "y2": round(e.dxf.end.y, 3)})
+        elif etype == "CIRCLE":
+            items.append({"t": "C", "l": layer, "c": color, "d": dashed, "cx": round(e.dxf.center.x, 3), "cy": round(e.dxf.center.y, 3), "r": round(e.dxf.radius, 3)})
+        elif etype == "ARC":
+            items.append({"t": "A", "l": layer, "c": color, "d": dashed, "cx": round(e.dxf.center.x, 3), "cy": round(e.dxf.center.y, 3), "r": round(e.dxf.radius, 3), "a1": round(e.dxf.start_angle, 2), "a2": round(e.dxf.end_angle, 2)})
+        elif etype == "LWPOLYLINE":
+            pts = []
+            for seg in e.virtual_entities():
+                if seg.dxftype() == "LINE":
+                    items.append({"t": "L", "l": layer, "c": color, "d": dashed, "x1": round(seg.dxf.start.x, 3), "y1": round(seg.dxf.start.y, 3), "x2": round(seg.dxf.end.x, 3), "y2": round(seg.dxf.end.y, 3)})
+                elif seg.dxftype() == "ARC":
+                    items.append({"t": "A", "l": layer, "c": color, "d": dashed, "cx": round(seg.dxf.center.x, 3), "cy": round(seg.dxf.center.y, 3), "r": round(seg.dxf.radius, 3), "a1": round(seg.dxf.start_angle, 2), "a2": round(seg.dxf.end_angle, 2)})
+        elif etype == "TEXT":
+            ap = e.dxf.get("align_point", None)
+            px = float(ap.x) if ap is not None else float(e.dxf.insert.x)
+            py = float(ap.y) if ap is not None else float(e.dxf.insert.y)
+            txt = str(e.dxf.text).replace("%%c", "Ø").replace("%%d", "°").replace("%%p", "±")
+            items.append({"t": "T", "l": layer, "c": color, "x": round(px, 3), "y": round(py, 3), "h": round(float(e.dxf.height), 2), "s": txt})
+
+    ext = bbox.extents(msp)
+    box = [round(ext.extmin.x, 2), round(ext.extmin.y, 2), round(ext.extmax.x, 2), round(ext.extmax.y, 2)] if ext.has_data else [0, 0, 200, 120]
+    layers_list = sorted(set(it["l"] for it in items))
+
+    html = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>OpenCAD Viewer - {src.name}</title>
+<style>
+body{{margin:0;font-family:"Microsoft YaHei",sans-serif;background:#F8FAFC;display:flex;flex-direction:column;height:100vh;overflow:hidden}}
+header{{background:#0F172A;color:#fff;padding:8px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}}
+.btn{{background:#1E293B;color:#E2E8F0;border:1px solid #334155;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px}}
+.btn.on{{background:#2563EB;border-color:#3B82F6;color:#fff}}
+#coords{{margin-left:auto;font-family:monospace;color:#38BDF8}}
+canvas{{flex:1;display:block;cursor:grab;background:#FFFFFF}}
+canvas:active{{cursor:grabbing}}
+</style></head><body>
+<header>
+  <strong>OpenCAD 离线视口</strong><span>{src.name}</span>
+  <button class="btn" onclick="fit()">适应画布</button>
+  <span id="layers"></span>
+  <span id="coords">X: 0.00  Y: 0.00 mm</span>
+</header>
+<canvas id="cv"></canvas>
+<script>
+const ITEMS = {json.dumps(items, ensure_ascii=False)};
+const BOX = {json.dumps(box)};
+const LAYERS = {json.dumps(layers_list, ensure_ascii=False)};
+const visible = Object.fromEntries(LAYERS.map(l => [l, true]));
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let scale = 3, ox = 80, oy = 500, drag = false, lx = 0, ly = 0;
+
+const lbar = document.getElementById('layers');
+LAYERS.forEach(l => {{
+  const b = document.createElement('button');
+  b.className = 'btn on'; b.textContent = l;
+  b.onclick = () => {{ visible[l] = !visible[l]; b.classList.toggle('on', visible[l]); draw(); }};
+  lbar.appendChild(b);
+}});
+
+function resize(){{ cv.width = window.innerWidth; cv.height = window.innerHeight - document.querySelector('header').offsetHeight; draw(); }}
+function fit(){{
+  const w = Math.max(BOX[2]-BOX[0], 1), h = Math.max(BOX[3]-BOX[1], 1);
+  scale = Math.min((cv.width-80)/w, (cv.height-80)/h);
+  ox = (cv.width - w*scale)/2 - BOX[0]*scale;
+  oy = (cv.height + h*scale)/2 + BOX[1]*scale;
+  draw();
+}}
+const sx = x => ox + x*scale, sy = y => oy - y*scale;
+
+function draw(){{
+  ctx.clearRect(0,0,cv.width,cv.height);
+  for(const it of ITEMS){{
+    if(!visible[it.l]) continue;
+    ctx.strokeStyle = it.c; ctx.fillStyle = it.c;
+    ctx.lineWidth = (it.l==='VISIBLE'||it.l==='CUT') ? 1.8 : 1.1;
+    ctx.setLineDash(it.l==='HIDDEN' ? [6,4] : (it.l==='CENTER' ? [12,3,3,3] : []));
+    ctx.beginPath();
+    if(it.t==='L'){{ ctx.moveTo(sx(it.x1), sy(it.y1)); ctx.lineTo(sx(it.x2), sy(it.y2)); ctx.stroke(); }}
+    else if(it.t==='C'){{ ctx.arc(sx(it.cx), sy(it.cy), it.r*scale, 0, Math.PI*2); ctx.stroke(); }}
+    else if(it.t==='A'){{
+      let a1 = -it.a1*Math.PI/180, a2 = -it.a2*Math.PI/180;
+      ctx.arc(sx(it.cx), sy(it.cy), it.r*scale, a1, a2, true); ctx.stroke();
+    }}
+    else if(it.t==='T'){{
+      ctx.setLineDash([]);
+      ctx.font = Math.max(10, it.h*scale*0.95) + 'px "Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(it.s, sx(it.x), sy(it.y));
+    }}
+  }}
+}}
+cv.onwheel = e => {{
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.15 : 1/1.15;
+  const mx = e.offsetX, my = e.offsetY;
+  ox = mx - (mx - ox)*f; oy = my - (my - oy)*f; scale *= f; draw();
+}};
+cv.onmousedown = e => {{ drag = true; lx = e.offsetX; ly = e.offsetY; }};
+window.onmouseup = () => drag = false;
+cv.onmousemove = e => {{
+  const wx = (e.offsetX - ox)/scale, wy = (oy - e.offsetY)/scale;
+  document.getElementById('coords').textContent = `X: ${{wx.toFixed(2)}}  Y: ${{wy.toFixed(2)}} mm`;
+  if(drag){{ ox += e.offsetX - lx; oy += e.offsetY - ly; lx = e.offsetX; ly = e.offsetY; draw(); }}
+}};
+window.onresize = resize;
+resize(); fit();
+</script></body></html>"""
+
+    dst.write_text(html, encoding="utf-8")
+    return json.dumps({"ok": True, "output_html": str(dst), "entities_exported": len(items), "layers": layers_list}, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def cad_convert_dwg(input_path: str, output_path: str, oda_exe: str = "") -> str:
+    """
+    【DWG 无损互转桥接】调用本机免费的 ODA File Converter 实现 .dwg ↔ .dxf 互转。
+    若本机未安装 ODAFileConverter，会返回官方免费下载指引。
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    src = Path(input_path).resolve()
+    dst = Path(output_path).resolve()
+    if not src.exists():
+        return json.dumps({"ok": False, "error": f"File not found: {src}"}, ensure_ascii=False)
+
+    candidates = [oda_exe] if oda_exe else [
+        shutil.which("ODAFileConverter") or "",
+        r"C:\Program Files\ODA\ODAFileConverter\ODAFileConverter.exe",
+        r"C:\Program Files (x86)\ODA\ODAFileConverter\ODAFileConverter.exe",
+    ]
+    found_exe = next((c for c in candidates if c and Path(c).exists()), None)
+    if not found_exe:
+        return json.dumps(
+            {
+                "ok": False,
+                "needs_oda": True,
+                "message": "本机未检测到免费的 ODA File Converter，无法直接转换二进制 .dwg。",
+                "download_url": "https://www.opendesign.com/guestfiles/oda_file_converter",
+                "hint": "安装 ODA File Converter 后重新调用本工具，即可实现 .dwg <-> .dxf 无感互转。",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    out_ext = dst.suffix.lower().lstrip(".")
+    if out_ext not in ("dxf", "dwg"):
+        return json.dumps({"ok": False, "error": "output_path 后缀必须为 .dxf 或 .dwg"}, ensure_ascii=False)
+
+    with tempfile.TemporaryDirectory() as tmp_in, tempfile.TemporaryDirectory() as tmp_out:
+        shutil.copy2(str(src), str(Path(tmp_in) / src.name))
+        cmd = [found_exe, tmp_in, tmp_out, "ACAD2010", out_ext.upper(), "0", "1", src.name]
+        subprocess.run(cmd, check=True, timeout=60)
+        converted = Path(tmp_out) / f"{src.stem}.{out_ext}"
+        if not converted.exists():
+            return json.dumps({"ok": False, "error": "ODA 转换未生成目标文件"}, ensure_ascii=False)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(converted), str(dst))
+
+    return json.dumps({"ok": True, "input": str(src), "output": str(dst), "oda_exe": found_exe}, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":
