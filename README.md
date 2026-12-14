@@ -13,9 +13,9 @@
 
 ## 实测效果 (Showcase)
 
-| 3D 参数化建模（Sony XM6 免打孔柔性弹簧夹耳机挂件） | 3D STEP → OpenCascade HLR 自动投影国标 A3 三视图 |
+| 3D 参数化建模（六筋阶梯法兰减速机端盖 · 140×140×72 mm） | 3D STEP → OpenCascade HLR 自动投影国标 A3 三视图 |
 | :---: | :---: |
-| ![XM6 弹簧夹耳机挂件四视角](./assets/demo_xm6_spring_hanger.png) | ![3D自动投影国标三视图](./assets/demo_3view_auto_projection.png) |
+| ![六筋阶梯法兰减速机端盖 3D 四视角](./assets/demo_gearbox_3d_4view.png) | ![六筋阶梯法兰减速机端盖 A3 国标三视图](./assets/demo_gearbox_3view_a3.png) |
 
 ---
 
