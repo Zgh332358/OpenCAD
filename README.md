@@ -1,7 +1,13 @@
 # OpenCAD (v0.3.0)
 
-> **Open-source AI CAD MCP Plugin (2D DXF + 3D STEP/STL/3MF)** — Built on `ezdxf` & `build123d` (OpenCascade), designed for **StepCode (Step-5)**, Claude Code, and MCP-compatible agents.  
-> 开源、零商业授权费的 AI CAD MCP 插件：集 **2D 工程制图/洗图/算量**、**3D 参数化建模与 `.3mf` 导出**、**3D→2D 国标三视图自动投影**、**2D/3D 双栈硬质检与 Diff** 以及 **离线交互 HTML 视口** 于一体。
+> **Open-source AI CAD MCP Plugin (2D DXF + 3D STEP/STL/3MF)** — Built on `ezdxf` & `build123d` (OpenCascade), designed for **StepCode (Step-5)**, Claude Code, and MCP-compatible agents on **Windows / macOS / Linux**.  
+> 开源、零商业授权费的跨平台 AI CAD MCP 插件：集 **2D 工程制图/洗图/算量**、**3D 参数化建模与 `.3mf` 导出**、**3D→2D 国标三视图自动投影**、**2D/3D 双栈硬质检与 Diff** 以及 **离线交互 HTML 视口** 于一体。
+
+### 实测效果一览 (Showcase)
+
+| 3D 参数化零件（Sony XM6 柔性弹簧夹耳机挂件） | 3D STEP → OpenCascade HLR 自动投影国标三视图 |
+| :---: | :---: |
+| ![XM6 弹簧夹耳机挂件四视角](./assets/demo_xm6_spring_hanger.png) | ![3D自动投影国标三视图](./assets/demo_3view_auto_projection.png) |
 
 ---
 
@@ -62,24 +68,27 @@ OpenCAD/
 
 ---
 
-## 快速开始 (Quick Start - Windows)
+## 快速开始 (Quick Start — Windows / macOS / Linux)
 
 1. **克隆仓库并确保已安装 Python 3.10+（推荐 Python 3.12）**：
-   ```powershell
+   ```bash
    git clone https://github.com/Zgh332358/OpenCAD.git
    cd OpenCAD
    ```
-2. **一键创建 `.venv` 并安装依赖**（`mcp` / `ezdxf` / `matplotlib` / `build123d`）：
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File ".\scripts\setup_windows.ps1"
-   ```
+2. **一键初始化虚拟环境并安装依赖**（`mcp` / `ezdxf` / `matplotlib` / `build123d`）：
+   - **Windows (PowerShell)**：
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File ".\scripts\setup_windows.ps1"
+     ```
+   - **macOS / Linux (Bash/Zsh)**：
+     ```bash
+     bash ./scripts/setup_unix.sh
+     ```
 3. **运行全链路回归测试验证环境**：
-   ```powershell
-   .\.venv\Scripts\python.exe .\scripts\test_v3.py
-   ```
-4. **接入 StepCode（搭配 Step-5 效果最佳）**：
-   - 将本目录复制到 `%USERPROFILE%\.stepcode\plugins\open-cad-studio\`，修改 `step.plugin.json` 中的 `command` / `args` 为你本机的 `.venv\Scripts\python.exe` 与 `server\server.py` 绝对路径；
-   - 或直接将初始化脚本生成的 `stepcode_mcp_snippet.json` 填入客户端 MCP 配置，重启 StepCode 即可使用。
+   - Windows：`.\.venv\Scripts\python.exe .\scripts\test_v3.py`
+   - macOS / Linux：`./.venv/bin/python ./scripts/test_v3.py`
+4. **接入 StepCode / Claude Code / Cursor**：
+   - 初始化脚本会自动在根目录生成带本机绝对路径的 `stepcode_mcp_snippet.json`；直接粘贴进客户端 MCP 配置，或将本目录作为插件导入（搭配 **StepCode + Step-5** 效果最佳）。
 
 ## License
 

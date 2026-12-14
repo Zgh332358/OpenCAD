@@ -152,9 +152,11 @@ def cad_generate_2d_panel(
     )
     dim_h.render()
 
-    # 6. 技术说明（TEXT 图层，UTF-8 无乱码，指定微软雅黑/黑体）
+    # 6. 技术说明（TEXT 图层，UTF-8 无乱码，按平台自动选择 TrueType 字体）
+    import sys as _sys
+    _cn_font = "PingFang.ttc" if _sys.platform == "darwin" else ("msyh.ttc" if _sys.platform == "win32" else "NotoSansCJK-Regular.ttc")
     if "CN_STYLE" not in doc.styles:
-        doc.styles.add("CN_STYLE", font="msyh.ttc")
+        doc.styles.add("CN_STYLE", font=_cn_font)
     if note_text:
         msp.add_text(
             note_text,
@@ -567,7 +569,7 @@ def cad_render_dxf_preview(dxf_path: str, output_png: str, dpi: int = 200) -> st
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+    plt.rcParams["font.sans-serif"] = ["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
@@ -669,7 +671,7 @@ def cad_render_step_preview(step_or_stl_path: str, output_png: str, dpi: int = 1
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+    plt.rcParams["font.sans-serif"] = ["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
@@ -1122,6 +1124,8 @@ def cad_convert_dwg(input_path: str, output_path: str, oda_exe: str = "") -> str
         shutil.which("ODAFileConverter") or "",
         r"C:\Program Files\ODA\ODAFileConverter\ODAFileConverter.exe",
         r"C:\Program Files (x86)\ODA\ODAFileConverter\ODAFileConverter.exe",
+        "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
+        "/usr/bin/ODAFileConverter",
     ]
     found_exe = next((c for c in candidates if c and Path(c).exists()), None)
     if not found_exe:

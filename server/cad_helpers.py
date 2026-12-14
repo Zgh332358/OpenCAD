@@ -20,9 +20,11 @@ def init_gb_doc(version: str = "R2010") -> ezdxf.document.Drawing:
     doc.header["$MEASUREMENT"] = 1   # 公制
     doc.header["$LTSCALE"] = 1.0
 
-    # TrueType 中文字体（禁用 .shx，彻底解决 ShareCAD 漂移与中文方框）
+    # TrueType 中文字体（禁用 .shx，按平台自动匹配，彻底解决 ShareCAD 漂移与中文方框）
+    import sys as _sys
+    _cn_font = "PingFang.ttc" if _sys.platform == "darwin" else ("msyh.ttc" if _sys.platform == "win32" else "NotoSansCJK-Regular.ttc")
     if "CN_STYLE" not in doc.styles:
-        doc.styles.add("CN_STYLE", font="msyh.ttc")
+        doc.styles.add("CN_STYLE", font=_cn_font)
 
     # 标准 6 图层
     layers = [
