@@ -19,7 +19,7 @@ description: 开源 AI CAD 工程制图与建模全能技能：覆盖 2D 工程�
 4. **闭环质检（严禁手画 SVG 平行预览图）**：
    - **绝对禁止另写 SVG / HTML / matplotlib 脚本画平行预览图充当验收！** 所有 2D 预览图必须且只能由 `cad_render_dxf_preview(dxf_path)` 直接解析真实 `.dxf` 文件生成；
    - 2D 生成/洗图后：必须调用 `cad_inspect_dxf`（确认 `passed: true`、无单位缺失/对齐点缺失/假标注/孔位干涉）+ `cad_render_dxf_preview` 目视检查无压线骑线；
-   - 3D 生成后：必须核对 `is_valid == True`、`bounding_box_mm`、`volume_cm3`，并调用 `cad_render_step_preview` 输出四宫格工程视图目视自检。
+   - 3D 生成后：必须调用 `cad_inspect_3d` 校验水密拓扑、真布尔穿模干涉（`overlap_count == 0`）、打印床适配与 45° 悬垂面积，并调用 `cad_render_step_preview` 输出四宫格工程视图目视自检；修改 3D 参数后必须调用 `cad_diff_step` 输出体积/尺寸变化报告。
 
 ## 二、四大核心场景作业 SOP（OpenCAD V2.0 全部 13 个工具）
 - **场景 1：复杂三视图（强烈推荐 3D→2D 降维管线）**：先用 `cad_run_build123d_script` 建好 3D `.step` → 直接调用 **`cad_project_step_to_3view_dxf`** 由 OpenCascade HLR 内核自动生成 100% 精准的国标第一角三视图（含全部可见实线与隐藏虚线 + A3 图框）→ 必要时用 `cad_run_ezdxf_script` 补充引线标注。

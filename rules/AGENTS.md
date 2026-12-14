@@ -14,9 +14,10 @@
 4. **先质检、再交付（Closed-Loop QA — 严禁“买家秀”式伪自检）**：
    - **严禁手写 SVG / HTML / 独立 matplotlib 脚本另画一套“平行预览图”来充当自检结果！** 所有 2D 预览图**必须且只能**通过 `cad_render_dxf_preview(dxf_path)` 直接解析并渲染真实 `.dxf` 文件生成，确保自检看到的和用户用 ShareCAD/AutoCAD 打开的是同一份真图。
    - 每次生成 2D `.dxf` 后，必须调用 `cad_inspect_dxf` 确认 `passed == True`（含 `$INSUNITS=4`、`$MEASUREMENT=1`、无文字对齐点缺失、无假标注、无孔位干涉），再调用 `cad_render_dxf_preview` 视觉核对无文字压线/骑线后才可交付。
-   - 每次生成 3D `.step` 后，必须汇报真实外包尺寸（Bounding Box）与体积（cm³），并调用 `cad_render_step_preview` 输出四视角图目视自检。
+   - 每次生成 3D `.step` 后，必须调用 `cad_inspect_3d` 校验拓扑水密性、多实体真布尔穿模干涉（`overlap_count == 0`）、打印床适配与 45° 悬垂面积，并调用 `cad_render_step_preview` 输出四视角图目视自检；修改 3D 参数后须调用 `cad_diff_step` 输出体积与尺寸变更报告。
 5. **工程参考手册按需查阅**：
    - 2D 制图、图层、三视图投影规则 → 查阅 `docs/2D_DRAFTING_STANDARDS.md`
    - 3D 制造工艺（FDM/钣金/CNC）DFM 与 `build123d` 避坑 → 查阅 `docs/3D_PARAMETRIC_DFM_GUIDE.md`
+   - FDM 公差配合、柔性弹簧与尺寸溯源 → 查阅 `docs/FDM_FLEXURE_AND_TOLERANCE.md`
    - 螺栓过孔、沉头孔、螺母槽取值 → 查阅 `docs/COTS_FASTENERS_REFERENCE.md`
    - 交付自检与改图 Diff 验收 → 查阅 `docs/QA_AND_DIFF_CHECKLIST.md`

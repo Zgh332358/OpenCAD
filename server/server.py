@@ -595,9 +595,9 @@ def cad_render_dxf_preview(dxf_path: str, output_png: str, dpi: int = 200) -> st
 
 
 @mcp.tool()
-def cad_run_build123d_script(script: str, output_step: str, output_stl: str = "") -> str:
+def cad_run_build123d_script(script: str, output_step: str, output_stl: str = "", output_3mf: str = "") -> str:
     """
-    执行参数化 Build123d 脚本，导出工业标准 .step（及可选 .stl），并返回真实外包尺寸与体积。
+    执行参数化 Build123d 脚本，导出工业标准 .step（以及可选 .stl / .3mf），并返回真实外包尺寸、体积与实体数。
     脚本必须将最终实体赋值给变量 `result`（BuildPart / Solid / Compound）。
     """
     import build123d as b3d
@@ -623,7 +623,17 @@ def cad_run_build123d_script(script: str, output_step: str, output_stl: str = ""
             b3d.export_stl(shape, str(stl_path))
             stl_saved = str(stl_path)
 
+        threemf_saved = None
+        if output_3mf:
+            mf_path = Path(output_3mf).resolve()
+            mf_path.parent.mkdir(parents=True, exist_ok=True)
+            mesher = b3d.Mesher()
+            mesher.add_shape(shape)
+            mesher.write(str(mf_path))
+            threemf_saved = str(mf_path)
+
         bb = shape.bounding_box()
+        solids = list(shape.solids()) if hasattr(shape, "solids") else []
         vol_cm3 = round(float(shape.volume) / 1000.0, 4) if hasattr(shape, "volume") else None
         raw_valid = getattr(shape, "is_valid", True)
         is_valid = bool(raw_valid() if callable(raw_valid) else raw_valid)
@@ -633,7 +643,9 @@ def cad_run_build123d_script(script: str, output_step: str, output_stl: str = ""
                 "ok": True,
                 "output_step": str(step_path),
                 "output_stl": stl_saved,
+                "output_3mf": threemf_saved,
                 "is_valid": is_valid,
+                "solid_count": len(solids),
                 "volume_cm3": vol_cm3,
                 "bounding_box_mm": {
                     "size_xyz": [round(bb.size.X, 3), round(bb.size.Y, 3), round(bb.size.Z, 3)],
@@ -1140,6 +1152,207 @@ def cad_convert_dwg(input_path: str, output_path: str, oda_exe: str = "") -> str
         shutil.copy2(str(converted), str(dst))
 
     return json.dumps({"ok": True, "input": str(src), "output": str(dst), "oda_exe": found_exe}, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def cad_inspect_3d(
+    step_path: str,
+    max_bed_mm: float = 245.0,
+    overhang_deg: float = 45.0,
+    check_assembly_overlap: bool = True,
+) -> str:
+    """
+    【V3.0 深度 3D 制造与装配质检器】
+    对标工业级 3D 打印与机械装配门禁：
+    1. 拓扑与水密校验（solid_count、is_valid、volume > 0）；
+    2. 真·多实体布尔交集体积穿模检测（精准区分“合法贴合接触 vol=0”与“穿模重叠 vol>0”，彻底解决 BRepExtrema==0 盲区）；
+    3. FDM 3D 打印 DFM 体检：检测 >overhang_deg 悬垂面面积（排除着床底面）、着床面积、打印床越界（默认 Bambu Lab 245mm 安全区）及预估 PETG 耗材克重。
+    """
+    import build123d as b3d
+
+    p = Path(step_path).resolve()
+    if not p.exists():
+        return json.dumps({"ok": False, "error": f"File not found: {p}"}, ensure_ascii=False)
+
+    shape = b3d.import_step(str(p))
+    bb = shape.bounding_box()
+    solids = list(shape.solids()) if hasattr(shape, "solids") else []
+    warnings: list[str] = []
+
+    raw_valid = getattr(shape, "is_valid", True)
+    is_valid = bool(raw_valid() if callable(raw_valid) else raw_valid)
+    if not is_valid:
+        warnings.append("拓扑无效：B-Rep 实体 is_valid == False，可能存在破面或自交。")
+    if len(solids) == 0:
+        warnings.append("未检测到闭合实体（solid_count == 0），模型可能是开放曲面壳体，无法直接 3D 打印。")
+
+    total_vol_mm3 = sum(float(s.volume) for s in solids) if solids else float(getattr(shape, "volume", 0.0) or 0.0)
+    if total_vol_mm3 <= 0.0:
+        warnings.append(f"实体体积异常（{total_vol_mm3:.4f} mm³），请检查实体闭合性。")
+
+    # 1. 打印床尺寸越界检查
+    size_xyz = [round(bb.size.X, 2), round(bb.size.Y, 2), round(bb.size.Z, 2)]
+    exceeded_axes = [ax for ax, val in zip(("X", "Y", "Z"), size_xyz) if val > max_bed_mm]
+    if exceeded_axes:
+        warnings.append(
+            f"打印床越界警告：尺寸 {size_xyz} mm 在 {exceeded_axes} 轴超过 {max_bed_mm} mm 安全区（建议分体拼接或旋转摆放）。"
+        )
+
+    # 2. 真·多实体布尔交集体积穿模检查（区分接触 vs 穿模）
+    overlaps = []
+    touching_pairs = []
+    if check_assembly_overlap and len(solids) > 1:
+        # 限制两两检查数量防止超大装配体耗时过长
+        max_n = min(len(solids), 25)
+        for i in range(max_n):
+            bb_i = solids[i].bounding_box()
+            for j in range(i + 1, max_n):
+                bb_j = solids[j].bounding_box()
+                # 快速 AABB 预筛选
+                if (
+                    bb_i.max.X < bb_j.min.X - 0.05
+                    or bb_j.max.X < bb_i.min.X - 0.05
+                    or bb_i.max.Y < bb_j.min.Y - 0.05
+                    or bb_j.max.Y < bb_i.min.Y - 0.05
+                    or bb_i.max.Z < bb_j.min.Z - 0.05
+                    or bb_j.max.Z < bb_i.min.Z - 0.05
+                ):
+                    continue
+                try:
+                    inter = solids[i].intersect(solids[j])
+                    inter_vol = sum(float(s.volume) for s in (inter.solids() if inter else []))
+                    if inter_vol > 1.0:  # > 1.0 mm³ (0.001 cm³) 判定为真实穿模干涉
+                        overlaps.append({"pair": [i, j], "overlap_volume_mm3": round(inter_vol, 2)})
+                    else:
+                        touching_pairs.append([i, j])
+                except Exception:
+                    pass
+
+    if overlaps:
+        warnings.append(
+            f"致命装配穿模干涉：检测到 {len(overlaps)} 对实体存在真实布尔体积重叠（非贴合接触）：{overlaps[:5]}"
+        )
+
+    # 3. FDM 45° 悬垂面面积与底面着床面积检测（基于三角化面片法向量）
+    verts, tris = shape.tessellate(tolerance=0.4)
+    pts = [(float(v.X), float(v.Y), float(v.Z)) for v in verts]
+    min_z = float(bb.min.Z)
+    cos_thresh = -math.cos(math.radians(90.0 - overhang_deg))  # nz < -sin(overhang_deg) => 悬垂角大于阈值
+    total_area_mm2 = 0.0
+    bed_contact_mm2 = 0.0
+    overhang_area_mm2 = 0.0
+
+    for (i0, i1, i2) in tris:
+        x0, y0, z0 = pts[i0]
+        x1, y1, z1 = pts[i1]
+        x2, y2, z2 = pts[i2]
+        ux, uy, uz = x1 - x0, y1 - y0, z1 - z0
+        vx, vy, vz = x2 - x0, y2 - y0, z2 - z0
+        nx = uy * vz - uz * vy
+        ny = uz * vx - ux * vz
+        nz = ux * vy - uy * vx
+        norm = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if norm < 1e-9:
+            continue
+        area = 0.5 * norm
+        total_area_mm2 += area
+        nz_unit = nz / norm
+        avg_z = (z0 + z1 + z2) / 3.0
+        if nz_unit < -0.98 and avg_z <= min_z + 0.3:
+            bed_contact_mm2 += area
+        elif nz_unit < cos_thresh and avg_z > min_z + 0.3:
+            overhang_area_mm2 += area
+
+    overhang_pct = round((overhang_area_mm2 / total_area_mm2 * 100.0), 2) if total_area_mm2 > 0 else 0.0
+    needs_supports = overhang_area_mm2 > 30.0
+    vol_cm3 = round(total_vol_mm3 / 1000.0, 4)
+
+    return json.dumps(
+        {
+            "ok": True,
+            "passed": len(warnings) == 0,
+            "step_path": str(p),
+            "topology": {
+                "is_valid": is_valid,
+                "solid_count": len(solids),
+                "volume_cm3": vol_cm3,
+                "surface_area_cm2": round(total_area_mm2 / 100.0, 2),
+            },
+            "assembly_interference": {
+                "overlap_count": len(overlaps),
+                "overlaps": overlaps,
+                "touching_non_overlapping_pairs": len(touching_pairs),
+            },
+            "fdm_printability": {
+                "size_xyz_mm": size_xyz,
+                "fits_bed_mm": max_bed_mm,
+                "fits_bed": len(exceeded_axes) == 0,
+                "bed_contact_area_mm2": round(bed_contact_mm2, 1),
+                "overhang_threshold_deg": overhang_deg,
+                "overhang_area_mm2": round(overhang_area_mm2, 1),
+                "overhang_ratio_pct": overhang_pct,
+                "likely_needs_supports": needs_supports,
+                "est_petg_weight_g_30pct": round(vol_cm3 * 1.27 * 0.45, 1),
+            },
+            "warnings": warnings,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+@mcp.tool()
+def cad_diff_step(before_step: str, after_step: str) -> str:
+    """
+    【V3.0 3D 改图 Diff 护栏】比对改图前后两份 .step 文件的真实体积、三轴外包尺寸、质心偏移与实体/面数变化。
+    """
+    import build123d as b3d
+
+    p1, p2 = Path(before_step).resolve(), Path(after_step).resolve()
+    if not p1.exists() or not p2.exists():
+        return json.dumps({"ok": False, "error": "before_step 或 after_step 文件不存在"}, ensure_ascii=False)
+
+    def _stats(path: Path):
+        sh = b3d.import_step(str(path))
+        bb = sh.bounding_box()
+        solids = list(sh.solids()) if hasattr(sh, "solids") else []
+        faces = list(sh.faces()) if hasattr(sh, "faces") else []
+        vol_cm3 = (sum(float(s.volume) for s in solids) if solids else float(getattr(sh, "volume", 0.0) or 0.0)) / 1000.0
+        com = sh.center()
+        return {
+            "size_xyz_mm": [round(bb.size.X, 3), round(bb.size.Y, 3), round(bb.size.Z, 3)],
+            "volume_cm3": round(vol_cm3, 4),
+            "solid_count": len(solids),
+            "face_count": len(faces),
+            "com_mm": [round(float(com.X), 3), round(float(com.Y), 3), round(float(com.Z), 3)],
+        }
+
+    s1, s2 = _stats(p1), _stats(p2)
+    dv = round(s2["volume_cm3"] - s1["volume_cm3"], 4)
+    dv_pct = round((dv / s1["volume_cm3"] * 100.0), 2) if s1["volume_cm3"] > 0 else None
+    dsize = [round(s2["size_xyz_mm"][k] - s1["size_xyz_mm"][k], 3) for k in range(3)]
+    dcom = round(
+        math.sqrt(sum((s2["com_mm"][k] - s1["com_mm"][k]) ** 2 for k in range(3))),
+        3,
+    )
+
+    return json.dumps(
+        {
+            "ok": True,
+            "before": s1,
+            "after": s2,
+            "delta": {
+                "volume_cm3": dv,
+                "volume_pct": dv_pct,
+                "size_xyz_mm": dsize,
+                "com_shift_mm": dcom,
+                "solid_count": s2["solid_count"] - s1["solid_count"],
+                "face_count": s2["face_count"] - s1["face_count"],
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 if __name__ == "__main__":

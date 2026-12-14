@@ -15,7 +15,7 @@
 
 ---
 
-## 内置 13 个 MCP 工具一览
+## 内置 15 个 MCP 工具一览
 
 | 分类 | 工具名 | 核心能力 |
 | :--- | :--- | :--- |
@@ -29,7 +29,9 @@
 | | `cad_diff_dxf` | 改图前后结构化 Diff（外包尺寸、图层增减、圆孔新增/删除/移动明细） |
 | | `cad_render_dxf_preview` | 白底黑线高清 PNG 渲染（用于大模型真实 DXF 视觉自检） |
 | | `cad_export_html_viewer` | 导出单文件离线交互 HTML 视口（滚轮缩放/拖拽/图层开关/实时坐标） |
-| **3D 建模与投影** | `cad_run_build123d_script` | 执行参数化 `build123d` 脚本，导出 `.step` / `.stl` 并校验体积与外包尺寸 |
+| **3D 建模、质检与投影** | `cad_run_build123d_script` | 执行参数化 `build123d` 脚本，导出 `.step` / `.stl` / `.3mf` 并校验体积与实体数 |
+| | `cad_inspect_3d` | **深度 3D 门禁**：真布尔交集体积穿模检测（区分接触 vs 穿模）、45° 悬垂面积、打印床越界与耗材估算 |
+| | `cad_diff_step` | 3D 改图前后 Diff（体积 ΔV、三轴外包差值、质心偏移 ΔCoM、实体与面数变化） |
 | | `cad_render_step_preview` | 输出 3D 四宫格多视角工程预览图（等轴测 + 主/俯/右视） |
 | | `cad_project_step_to_3view_dxf` | OpenCascade HLR 自动消隐投影，将 3D `.step` 一键转为国标第一角 A3 三视图 `.dxf` |
 
